@@ -1,0 +1,297 @@
+
+<!DOCTYPE html>
+<html lang="th">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SMART FAN CONTROL</title>
+
+<style>
+* {
+  box-sizing: border-box;
+}
+
+body {
+  margin: 0;
+  padding: 20px;
+  font-family: Arial, sans-serif;
+  background: #101827;
+  color: white;
+  text-align: center;
+}
+
+.container {
+  max-width: 600px;
+  margin: auto;
+}
+
+.card {
+  background: #1e293b;
+  padding: 20px;
+  margin: 15px 0;
+  border-radius: 15px;
+}
+
+.values {
+  display: flex;
+  gap: 12px;
+}
+
+.values .card {
+  flex: 1;
+  min-width: 0;
+}
+
+.value {
+  font-size: 30px;
+  color: #38bdf8;
+  font-weight: bold;
+}
+
+button {
+  width: 100%;
+  padding: 15px;
+  margin: 6px 0;
+  border: none;
+  border-radius: 10px;
+  font-size: 16px;
+  font-weight: bold;
+  cursor: pointer;
+}
+
+.connect { background: #2563eb; color: white; }
+.auto { background: #059669; color: white; }
+.manual { background: #7c3aed; color: white; }
+.on { background: #16a34a; color: white; }
+.off { background: #dc2626; color: white; }
+
+.status {
+  font-size: 23px;
+  font-weight: bold;
+}
+
+#message {
+  color: #fbbf24;
+  overflow-wrap: anywhere;
+}
+</style>
+</head>
+
+<body>
+
+<div class="container">
+
+<h1>SMART FAN</h1>
+<p>ESP32 Bluetooth Control</p>
+
+<div class="card">
+  <button class="connect" onclick="connectBLE()">
+    CONNECT BLUETOOTH
+  </button>
+  <p id="connection">DISCONNECTED</p>
+  <p id="message">กรุณาเชื่อมต่อ ESP32</p>
+</div>
+
+<div class="values">
+  <div class="card">
+    <h3>TEMPERATURE</h3>
+    <div class="value" id="temp">--</div>
+  </div>
+
+  <div class="card">
+    <h3>HUMIDITY</h3>
+    <div class="value" id="hum">--</div>
+  </div>
+</div>
+
+<div class="card">
+  <h3>SELECT MODE</h3>
+
+  <button class="auto" onclick="sendCommand('MODE:AUTO')">
+    AUTO MODE
+  </button>
+
+  <button class="manual" onclick="sendCommand('MODE:MANUAL')">
+    MANUAL MODE
+  </button>
+</div>
+
+<div class="card">
+  <h3>FAN CONTROL</h3>
+
+  <button class="on" onclick="sendCommand('FAN:ON')">
+    FAN ON
+  </button>
+
+  <button class="off" onclick="sendCommand('FAN:OFF')">
+    FAN OFF
+  </button>
+</div>
+
+<div class="card">
+  <h3>FAN STATUS</h3>
+  <div class="status" id="fan">--</div>
+
+  <h3>WORKING MODE</h3>
+  <div class="status" id="mode">--</div>
+</div>
+
+<div class="card">
+  <h3>AUTO TEMPERATURE</h3>
+  <p>28°C or above = FAN ON</p>
+  <p>25.5°C or below = FAN OFF</p>
+  <p>Between these values = Keep status</p>
+</div>
+
+</div>
+
+<script>
+
+const SERVICE_UUID =
+"12345678-1234-1234-1234-1234567890ab";
+
+const CMD_UUID =
+"12345678-1234-1234-1234-1234567890ac";
+
+const DATA_UUID =
+"12345678-1234-1234-1234-1234567890ad";
+
+let device;
+let server;
+let commandCharacteristic;
+let dataCharacteristic;
+
+async function connectBLE() {
+
+  try {
+
+    if (!navigator.bluetooth) {
+      throw new Error(
+        "Browser นี้ไม่รองรับ Web Bluetooth"
+      );
+    }
+
+    document.getElementById("message").innerText =
+      "กำลังค้นหา ESP32...";
+
+    device = await navigator.bluetooth.requestDevice({
+      filters: [
+        { name: "SMART_FAN_ESP32" }
+      ],
+      optionalServices: [SERVICE_UUID]
+    });
+
+    device.addEventListener(
+      "gattserverdisconnected",
+      disconnected
+    );
+
+    server = await device.gatt.connect();
+
+    const service =
+      await server.getPrimaryService(SERVICE_UUID);
+
+    commandCharacteristic =
+      await service.getCharacteristic(CMD_UUID);
+
+    dataCharacteristic =
+      await service.getCharacteristic(DATA_UUID);
+
+    await dataCharacteristic.startNotifications();
+
+    dataCharacteristic.addEventListener(
+      "characteristicvaluechanged",
+      receiveData
+    );
+
+    document.getElementById("connection").innerText =
+      "CONNECTED";
+
+    document.getElementById("message").innerText =
+      "เชื่อมต่อสำเร็จ";
+
+  }
+  catch(error) {
+
+    document.getElementById("message").innerText =
+      error.message;
+
+  }
+}
+
+async function sendCommand(command) {
+
+  try {
+
+    if (!commandCharacteristic) {
+      throw new Error("กรุณาเชื่อมต่อ Bluetooth ก่อน");
+    }
+
+    const data = new TextEncoder().encode(command);
+
+    await commandCharacteristic.writeValue(data);
+
+    document.getElementById("message").innerText =
+      "ส่งคำสั่ง: " + command;
+
+  }
+  catch(error) {
+
+    document.getElementById("message").innerText =
+      error.message;
+
+  }
+}
+
+function receiveData(event) {
+
+  try {
+
+    const value = event.target.value;
+
+    const bytes = new Uint8Array(
+      value.buffer,
+      value.byteOffset,
+      value.byteLength
+    );
+
+    const json = new TextDecoder().decode(bytes);
+    const data = JSON.parse(json);
+
+    document.getElementById("temp").innerText =
+      data.sensorOK ?
+      data.temperature + " °C" : "ERROR";
+
+    document.getElementById("hum").innerText =
+      data.sensorOK ?
+      data.humidity + " %" : "ERROR";
+
+    document.getElementById("fan").innerText =
+      data.fan ? "ON" : "OFF";
+
+    document.getElementById("mode").innerText =
+      data.mode.toUpperCase();
+
+  }
+  catch(error) {
+    console.log(error);
+  }
+}
+
+function disconnected() {
+
+  commandCharacteristic = null;
+  dataCharacteristic = null;
+
+  document.getElementById("connection").innerText =
+    "DISCONNECTED";
+
+  document.getElementById("message").innerText =
+    "Bluetooth หลุดการเชื่อมต่อ";
+
+}
+
+</script>
+
+</body>
+</html>
